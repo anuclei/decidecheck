@@ -1,0 +1,3 @@
+/decidecheck
+# Answers hold your labels and what a model said about your rows.
+*.answers.jsonl
