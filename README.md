@@ -231,6 +231,14 @@ pack, seed and count give the same rows on every computer. They show whether a m
 reads facts from a text and applies a stated rule. They say nothing about
 questions of judgement; for those you need your own rows.
 
+The four packs, as `pack rows` makes them with no `--seed` or `--count`, are
+also on Hugging Face:
+[anuclei/decision-packs](https://huggingface.co/datasets/anuclei/decision-packs).
+Use them to try a model that does not speak this format: ask it about each row
+in your own way, keep what it answered, and read that with `scan`. Those rows
+are public, so a model may have seen them. For rows no model has seen, make
+your own with a `--seed` you have not shared.
+
 ## Reading the report
 
 | Result | Meaning |
