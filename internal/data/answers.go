@@ -156,6 +156,21 @@ func OpenWriter(path string, h Header) (*Writer, []Answer, error) {
 			return nil, nil, fmt.Errorf("%s exists and is not a file this tool wrote; choose another name with --save", path)
 		}
 		a, b := old.Header, h
+		if old.Answered() == 0 && (a.Model != b.Model || a.Host != b.Host || !sameQuestion(a.Question, b.Question)) {
+			// A run that got no answer at all, to a mistyped address say,
+			// must not block the corrected run from using the same name.
+			// The file holds nothing but the record of that failure.
+			f, err := os.OpenFile(path, os.O_TRUNC|os.O_WRONLY, 0o600)
+			if err != nil {
+				return nil, nil, err
+			}
+			w := &Writer{f: f}
+			if err := w.line(h); err != nil {
+				_ = f.Close()
+				return nil, nil, err
+			}
+			return w, nil, nil
+		}
 		var what string
 		switch {
 		case a.Model != b.Model:

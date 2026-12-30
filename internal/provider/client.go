@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/anuclei/decidecheck/internal/data"
@@ -57,6 +58,9 @@ func New(endpoint, key string, headers []string) (*Client, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Host == "" {
 		return nil, fmt.Errorf("%q is not an address this tool can read", endpoint)
+	}
+	if why := Placeholder(u.Hostname()); why != "" {
+		return nil, fmt.Errorf("--endpoint %s %s. Put your provider's own address there, such as https://api.your-provider.com, or http://localhost:11434 for a model on this computer", u.Hostname(), why)
 	}
 	if u.User != nil {
 		return nil, errors.New("the endpoint has a user name or password in it. Put the key in DECIDECHECK_API_KEY instead")
@@ -114,6 +118,23 @@ func New(endpoint, key string, headers []string) (*Client, error) {
 		c.headers[name] = value
 	}
 	return c, nil
+}
+
+// Placeholder says why a value is a stand-in copied from the documentation
+// and not a real address or name, or "" when it is not one. Without this the
+// stand-in is sent to the network as if it were real.
+func Placeholder(v string) string {
+	l := strings.ToLower(strings.Trim(strings.TrimSpace(v), "<>[]{}"))
+	switch l {
+	case "url", "endpoint", "host", "address", "model", "name", "model-name", "your-model", "...", "xxx":
+		return "is the stand-in from the instructions, not a real value"
+	}
+	if l == "example.com" || l == "example.org" || l == "example.net" ||
+		strings.HasSuffix(l, ".example.com") || strings.HasSuffix(l, ".example.org") || strings.HasSuffix(l, ".example.net") ||
+		strings.HasSuffix(l, ".example") || strings.HasSuffix(l, ".your-provider.com") {
+		return "is the example address from the documentation"
+	}
+	return ""
 }
 
 func isLocal(host string) bool {
@@ -282,6 +303,21 @@ func (c *Client) once(ctx context.Context, body []byte, q data.Question) (*Resul
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		// Two failures are the same for every row and are not worth a
+		// second attempt: a name no computer answers to, and an address
+		// where nothing is listening.
+		var dns *net.DNSError
+		if errors.As(err, &dns) && dns.IsNotFound {
+			return nil, &Error{Code: "no_such_host", Fatal: true,
+				Detail: "there is no computer named " + c.host + ". Check the address given with --endpoint"}
+		}
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			detail := "nothing is answering at " + c.host + ". Check the address given with --endpoint"
+			if c.Local() {
+				detail = "nothing is answering at " + c.host + ". Is the model running on this computer?"
+			}
+			return nil, &Error{Code: "nothing_listening", Fatal: true, Detail: detail}
 		}
 		var ne net.Error
 		code := "unreachable"

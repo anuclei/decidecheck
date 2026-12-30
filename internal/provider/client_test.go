@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,14 +22,14 @@ var choice = data.Question{Type: data.Choice, Text: "Which team?", Options: []da
 
 func TestNew_WhereRowsAndKeyMayGo(t *testing.T) {
 	ok := map[string]string{
-		"https://api.example.com":               "https://api.example.com/v1/systemone",
-		"api.example.com":                       "https://api.example.com/v1/systemone",
-		"https://api.example.com/v1":            "https://api.example.com/v1/systemone",
-		"https://api.example.com/v1/systemone/": "https://api.example.com/v1/systemone",
-		"https://gw.example.com/ai/typesafe":    "https://gw.example.com/ai/typesafe/v1/systemone",
-		"http://localhost:11434":                "http://localhost:11434/v1/systemone",
-		"http://127.0.0.1:8080/v1":              "http://127.0.0.1:8080/v1/systemone",
-		"http://[::1]:8080":                     "http://[::1]:8080/v1/systemone",
+		"https://api.acme-models.com":               "https://api.acme-models.com/v1/systemone",
+		"api.acme-models.com":                       "https://api.acme-models.com/v1/systemone",
+		"https://api.acme-models.com/v1":            "https://api.acme-models.com/v1/systemone",
+		"https://api.acme-models.com/v1/systemone/": "https://api.acme-models.com/v1/systemone",
+		"https://gw.acme-models.com/ai/typesafe":    "https://gw.acme-models.com/ai/typesafe/v1/systemone",
+		"http://localhost:11434":                    "http://localhost:11434/v1/systemone",
+		"http://127.0.0.1:8080/v1":                  "http://127.0.0.1:8080/v1/systemone",
+		"http://[::1]:8080":                         "http://[::1]:8080/v1/systemone",
 	}
 	for in, want := range ok {
 		c, err := New(in, "k", nil)
@@ -37,12 +38,12 @@ func TestNew_WhereRowsAndKeyMayGo(t *testing.T) {
 		}
 	}
 	bad := map[string]string{
-		"http://api.example.com":          "without encryption",
-		"http://localhost.example.com":    "without encryption",
-		"https://user:pw@api.example.com": "user name or password",
-		"https://api.example.com?key=abc": "query string",
-		"ftp://api.example.com":           "must start with https://",
-		"":                                "no endpoint",
+		"http://api.acme-models.com":          "without encryption",
+		"http://localhost.acme-models.com":    "without encryption",
+		"https://user:pw@api.acme-models.com": "user name or password",
+		"https://api.acme-models.com?key=abc": "query string",
+		"ftp://api.acme-models.com":           "must start with https://",
+		"":                                    "no endpoint",
 	}
 	for in, want := range bad {
 		if _, err := New(in, "k", nil); err == nil || !strings.Contains(err.Error(), want) {
@@ -50,11 +51,11 @@ func TestNew_WhereRowsAndKeyMayGo(t *testing.T) {
 		}
 	}
 	for _, h := range []string{"Authorization: Bearer x", "no-colon", "Bad Name: x", "X: a\r\nb"} {
-		if _, err := New("https://api.example.com", "k", []string{h}); err == nil {
+		if _, err := New("https://api.acme-models.com", "k", []string{h}); err == nil {
 			t.Errorf("header %q was accepted", h)
 		}
 	}
-	c, err := New("https://api.example.com", "k", []string{"S1-Region: eu"})
+	c, err := New("https://api.acme-models.com", "k", []string{"S1-Region: eu"})
 	if err != nil || c.headers["S1-Region"] != "eu" {
 		t.Errorf("an ordinary header: %v %v", c, err)
 	}
@@ -237,5 +238,62 @@ func TestAsk_StopsWhenToldTo(t *testing.T) {
 	c.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 	if _, err := c.Ask(ctx, "m", yesNo, data.Row{Text: "x"}); !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want cancelled", err)
+	}
+}
+
+// The instructions say --endpoint URL --model MODEL. A person who copies that
+// as it stands must be told so, not have "URL" looked up on the network with
+// their key ready to send.
+func TestNew_RefusesTheStandInsFromTheInstructions(t *testing.T) {
+	for _, in := range []string{"URL", "url", "<URL>", "https://URL", "ENDPOINT", "https://api.example.com", "example.com", "https://api.your-provider.com", "https://models.example/v1"} {
+		if _, err := New(in, "k", nil); err == nil || !strings.Contains(err.Error(), "your provider's own address") {
+			t.Errorf("New(%q): %v, want it refused as a stand-in", in, err)
+		}
+	}
+	for _, name := range []string{"MODEL", "model", "<MODEL>", "NAME"} {
+		if Placeholder(name) == "" {
+			t.Errorf("%q is a stand-in", name)
+		}
+	}
+	for _, name := range []string{"jev-latest", "s1-fast", "nimble", "my-model", "urlclassifier"} {
+		if why := Placeholder(name); why != "" {
+			t.Errorf("%q is a real name, refused as: %s", name, why)
+		}
+	}
+}
+
+// A name no computer has, and an address where nothing listens, fail the
+// same way for every row: one attempt, and the run is told to stop.
+func TestAsk_AnAddressThatCannotWorkStopsAtOnce(t *testing.T) {
+	// .invalid is reserved: it never resolves.
+	c, err := New("https://no-such-provider.invalid", "sk-secret-key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The lookup is answered here, so the test does not depend on the
+	// network it runs on: this is what a resolver says for an unknown name.
+	c.http.Transport = &http.Transport{DialContext: func(_ context.Context, _, addr string) (net.Conn, error) {
+		return nil, &net.DNSError{Err: "no such host", Name: addr, IsNotFound: true}
+	}}
+	waits := 0
+	c.sleep = func(context.Context, time.Duration) error { waits++; return nil }
+	_, err = c.Ask(context.Background(), "m", yesNo, data.Row{Text: "x"})
+	var pe *Error
+	if !errors.As(err, &pe) || !pe.Fatal || waits != 0 || pe.Code != "no_such_host" {
+		t.Fatalf("a name that does not exist: %v (waited %d times)", err, waits)
+	}
+	if !strings.Contains(pe.Detail, "no computer named no-such-provider.invalid") || strings.Contains(pe.Error(), "sk-secret-key") {
+		t.Errorf("detail = %q", pe.Detail)
+	}
+
+	// A local port with nothing behind it.
+	l, _ := net.Listen("tcp", "127.0.0.1:0")
+	addr := l.Addr().String()
+	_ = l.Close()
+	c, _ = New("http://"+addr, "", nil)
+	c.sleep = func(context.Context, time.Duration) error { waits++; return nil }
+	_, err = c.Ask(context.Background(), "m", yesNo, data.Row{Text: "x"})
+	if !errors.As(err, &pe) || !pe.Fatal || pe.Code != "nothing_listening" || waits != 0 || !strings.Contains(pe.Detail, "Is the model running") {
+		t.Errorf("nothing listening: %+v, waited %d times", pe, waits)
 	}
 }

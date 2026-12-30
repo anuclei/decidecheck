@@ -79,7 +79,8 @@ Asking a model (run, pack run):
   --header "N: v"    an extra request header some providers need; repeatable
   --name NAME        what reports call this model (default: its model name)
 The key is read from the environment variable DECIDECHECK_API_KEY, never from
-a flag. A model on this computer needs none.
+a flag. A model on this computer needs none. To set it without leaving it in
+your shell history:  read -rs DECIDECHECK_API_KEY && export DECIDECHECK_API_KEY
 
 Reading a result (run, scan, compare, pack run):
   --max-error 5%     the share of accepted answers you can live with being

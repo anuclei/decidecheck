@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -641,5 +642,57 @@ func TestRun_AnIdUsedTwice(t *testing.T) {
 	}
 	if cli(t, args...); srv.asked() != 199 {
 		t.Errorf("running again asked %d more", srv.asked()-199)
+	}
+}
+
+// What happened on the first real use: the stand-ins from the instructions
+// were run as they stood. Nothing may be sent, no file may be left behind,
+// and the message has to say what to put there.
+func TestRun_TheStandInsFromTheInstructions(t *testing.T) {
+	t.Setenv(keyVar, testKey)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	code, out, errOut := cli(t, "pack", "run", "paid-on-time", "--endpoint", "URL", "--model", "MODEL", "--limit", "20")
+	if code != 2 || out != "" || !strings.Contains(errOut, "--endpoint URL and --model MODEL are the stand-ins") {
+		t.Errorf("--endpoint URL --model MODEL: exit %d\n%s", code, errOut)
+	}
+	if code, _, errOut := cli(t, "pack", "run", "paid-on-time", "--endpoint", "URL", "--model", "nimble"); code != 2 || !strings.Contains(errOut, "--endpoint URL is the stand-in") {
+		t.Errorf("--endpoint URL: exit %d\n%s", code, errOut)
+	}
+	srv := newStandIn(t)
+	code, _, errOut = cli(t, "pack", "run", "paid-on-time", "--endpoint", srv.srv.URL, "--model", "MODEL", "--limit", "20")
+	if code != 2 || !strings.Contains(errOut, "--model MODEL") || srv.asked() != 0 {
+		t.Errorf("--model MODEL: exit %d, %d requests\n%s", code, srv.asked(), errOut)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 0 {
+		t.Errorf("files left behind: %v", left)
+	}
+}
+
+// A run to a wrong address gets no answers. Correcting the address and
+// running again must work under the same file name, and the failed run must
+// not claim that answers arrived.
+func TestRun_AWrongAddressThenTheRightOne(t *testing.T) {
+	t.Setenv(keyVar, testKey)
+	dir := t.TempDir()
+	p, _ := packs.Find("paid-on-time")
+	srv := newStandIn(t)
+	srv.know(p, 1, 200)
+	save := filepath.Join(dir, "a.jsonl")
+
+	// Nothing listens here.
+	l, _ := net.Listen("tcp", "127.0.0.1:0")
+	dead := "http://" + l.Addr().String()
+	_ = l.Close()
+	code, _, errOut := cli(t, "pack", "run", "paid-on-time", "--count", "200", "--endpoint", dead, "--model", "m", "--save", save)
+	if code != 2 || !strings.Contains(errOut, "nothing is answering") || !strings.Contains(errOut, "No row was answered") || strings.Contains(errOut, "did arrive") {
+		t.Fatalf("a dead address: exit %d\n%s", code, errOut)
+	}
+	if strings.Count(errOut, "nothing is answering") != 1 {
+		t.Errorf("the reason is said more than once:\n%s", errOut)
+	}
+	code, out, errOut := cli(t, "pack", "run", "paid-on-time", "--count", "200", "--endpoint", srv.srv.URL, "--model", "m", "--save", save)
+	if code != 0 || srv.asked() != 200 || !strings.Contains(out, "200 rows, 200 answered") {
+		t.Errorf("the corrected run: exit %d, %d requests\n%s\n%s", code, srv.asked(), out, errOut)
 	}
 }

@@ -144,14 +144,26 @@ measured against labels that contradict each other.
 ### 2. Ask a model
 
 ```bash
-export DECIDECHECK_API_KEY=...        # not needed for a model on this computer
+# Not needed for a model on this computer. This asks for the key without
+# showing it and without leaving it in your shell history: paste it, press
+# Enter.
+read -rs DECIDECHECK_API_KEY && export DECIDECHECK_API_KEY
 
 ./decidecheck run my-rows.csv \
-  --endpoint https://api.example.com \
+  --endpoint https://api.your-provider.com \
   --model MODEL \
   --question "The customer is asking for a refund." --yes-no \
   --limit 20
 ```
+
+Put your provider's own address and model name in place of
+`https://api.your-provider.com` and `MODEL`. The provider's documentation
+gives both; the address is the part before `/v1/systemone`. The tool refuses
+to run with the stand-ins left in.
+
+The provider has to accept the System One format. A key for a provider that
+only speaks another format (a chat API, or OpenAI's `/v1/decisions`) will not
+work here; record that model's answers yourself and use `scan`, below.
 
 `--limit 20` tries twenty rows first. Take it off and run the same command
 again to do the rest: rows that already have an answer are not sent twice.
@@ -203,7 +215,7 @@ it says "no detectable difference" and does not name a winner.
 
 ```bash
 ./decidecheck pack list
-./decidecheck pack run paid-on-time --endpoint ... --model MODEL
+./decidecheck pack run paid-on-time --endpoint https://api.your-provider.com --model MODEL
 ./decidecheck pack rows approval-tier --count 600 > tiers.csv
 ```
 
@@ -294,8 +306,9 @@ Printing a result again for the same answers is not a new look.
   another address is refused, not followed.
 - The key is read from the environment variable `DECIDECHECK_API_KEY` and
   sent only as the `Authorization` header of those requests. There is no flag
-  for it, so it does not end up in your shell history. It is never printed or
-  written to a file.
+  for it. Set it with the `read -rs` line shown under "Ask a model": typing
+  `export DECIDECHECK_API_KEY=sk-...` would leave the key in your shell
+  history. The tool never prints it or writes it to a file.
 - The answers file holds your question, the provider's host name and the
   model's name, and per row: its id, your label, the model's answer and
   probabilities, and a short digest of the text. It does not hold the text,

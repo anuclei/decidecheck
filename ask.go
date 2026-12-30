@@ -70,6 +70,12 @@ func ask(c *common, rows *data.RowSet, q data.Question, note string, stdout, std
 	if strings.TrimSpace(c.model) == "" {
 		return 0, fail("name the model to ask with --model")
 	}
+	if why := provider.Placeholder(c.model); why != "" {
+		if provider.Placeholder(c.endpoint) != "" {
+			return 0, fail("--endpoint %s and --model %s are the stand-ins from the instructions, not real values. Put your provider's address and the name it gives its model there. For example: --endpoint https://api.your-provider.com --model its-model-name, with both taken from the provider's documentation", c.endpoint, c.model)
+		}
+		return 0, fail("--model %s %s. Put the name your provider gives its model there", c.model, why)
+	}
 	if c.parallel < 1 || c.parallel > 32 {
 		return 0, fail("--parallel must be between 1 and 32")
 	}
@@ -153,7 +159,11 @@ func ask(c *common, rows *data.RowSet, q data.Question, note string, stdout, std
 			interrupted = true
 		case fatal != nil:
 			_ = w.Close()
-			return 0, fail("%v\nThe answers that did arrive are in %s. Run the same command again once this is fixed.", fatal, c.save)
+			saved := "No row was answered."
+			if set, err := data.ReadAnswers(c.save); err == nil && set.Answered() > 0 {
+				saved = fmt.Sprintf("The %d answers that did arrive are in %s.", set.Answered(), c.save)
+			}
+			return 0, fail("%v\n%s Run the same command again once this is fixed.", fatal, saved)
 		}
 	}
 	if err := w.Close(); err != nil {
@@ -248,9 +258,13 @@ func send(client *provider.Client, c *common, q data.Question, todo []data.Row, 
 					if !firstFailureShown {
 						firstFailureShown = true
 						firstFailure = pe.Error()
-						fmt.Fprintf(stderr, "  a row failed: %v\n", pe)
+						if !pe.Fatal {
+							fmt.Fprintf(stderr, "  a row failed: %v\n", pe)
+						}
 					}
 					switch {
+					case pe.Fatal && pe.Status == 0:
+						stop(fmt.Errorf("%s", pe.Detail))
 					case pe.Fatal:
 						stop(fmt.Errorf("the provider refused the request (%v). Every row would fail the same way, so the run stopped", pe))
 					case !anySuccess && streak >= stopAfter:
