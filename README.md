@@ -239,6 +239,14 @@ in your own way, keep what it answered, and read that with `scan`. Those rows
 are public, so a model may have seen them. For rows no model has seen, make
 your own with a `--seed` you have not shared.
 
+A small model fine-tuned on three of the packs is there too, as a known
+quantity to compare another model against and a worked example of reading a
+model's answers with `scan`:
+[anuclei/decision-packs-baseline](https://huggingface.co/anuclei/decision-packs-baseline).
+It gets every published row of two of the packs right and does no better than
+chance on the third, and its card shows where it fails outside the packs'
+wording.
+
 ## Reading the report
 
 | Result | Meaning |
